@@ -17,13 +17,11 @@ from django.test import override_settings
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 
-from apps.billing.night_audit import NightAuditService
 from apps.core.models import AuditEvent, BreakGlassRecord
 from apps.guests.models import GuestMembership
 
 from .test_e2e_flows import E2EFlowTestBase
 from .test_five_centers_closure import _post_json, _service_guest
-from .test_walk_in_api import _post_json as _public_post
 
 
 @override_settings(DEBUG=True, DJANGO_ENV="test")

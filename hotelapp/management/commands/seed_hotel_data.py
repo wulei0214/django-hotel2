@@ -9,7 +9,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.core.models import Property
-from apps.guests.models import Guest, GuestPhone
+from apps.guests.models import Guest
 from apps.inventory.models import (
     DailyRate, RatePlan, Room, RoomType, RoomTypeInventory)
 from apps.reservations.models import Reservation, ReservationRoom

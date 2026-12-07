@@ -1748,7 +1748,6 @@ class HomeDisplayFallbackTests(TestCase):
         """路由层口径：无 DEFAULT 任职的员工（在他店有任职）经 /home/ 即被
         staff_required 以 PermissionDenied（生产环境 403）拒绝，property=None
         到不了视图体——回退分支为防御性代码的事实证据。"""
-        from django.core.exceptions import PermissionDenied
         from apps.core.models import AuditEvent
         from apps.identity.models import PropertyStaffMembership, StaffProfile
         other_prop, _ = Property.objects.get_or_create(

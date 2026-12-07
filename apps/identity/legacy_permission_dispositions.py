@@ -522,8 +522,3 @@ LEGACY_PERMISSION_CODE_DISPOSITIONS = {
         note="模块注册表门禁/专项码，仍在用",
     ),
 }
-
-
-def disposition_for(code):
-    """取某旧权限码的归属记录；未登记返回 None（= 无归属，治理失败）。"""
-    return LEGACY_PERMISSION_CODE_DISPOSITIONS.get(code)
