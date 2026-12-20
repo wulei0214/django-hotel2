@@ -186,6 +186,7 @@ def approval_request(request):
                 reason=reason,
                 payload=body.get("payload"),
                 expires_hours=spec.expires_hours,
+                request=request,
             )
             if action_code == "billing.refund":
                 # 通用审批入口允许为历史/待处理退款补建审批，但不能留下孤立记录。
@@ -243,7 +244,7 @@ def approval_approve(request, record_id):
         )
     try:
         record = ApprovalService.approve(
-            record_id, approved_by=request.user, property_obj=property_obj
+            record_id, approved_by=request.user, property_obj=property_obj, request=request
         )
     except ValueError as exc:
         raise ApiError("BUSINESS_CONFLICT", str(exc)) from None
@@ -276,7 +277,11 @@ def approval_reject(request, record_id):
     reason = body.get("reason") or "驳回"
     try:
         record = ApprovalService.reject(
-            record_id, approved_by=request.user, property_obj=property_obj, reason=reason
+            record_id,
+            approved_by=request.user,
+            property_obj=property_obj,
+            reason=reason,
+            request=request,
         )
     except ValueError as exc:
         raise ApiError("BUSINESS_CONFLICT", str(exc)) from None

@@ -124,7 +124,10 @@ def retention_plan_approve(request, plan_id):
                 raise ApiError("PERMISSION_DENIED", "审批人不得为申请人（职责分离）。")
             if record.status == ApprovalRecord.Status.PENDING:
                 record = ApprovalService.approve(
-                    record.pk, approved_by=request.user, property_obj=property_obj
+                    record.pk,
+                    approved_by=request.user,
+                    property_obj=property_obj,
+                    request=request,
                 )
             elif record.status != ApprovalRecord.Status.APPROVED:
                 raise ApiError("BUSINESS_CONFLICT", "审批已驳回或过期，须重新发起。")
@@ -146,9 +149,13 @@ def retention_plan_approve(request, plan_id):
                     "retention_policy_id": str(getattr(getattr(plan, "policy", None), "pk", "")),
                     "as_of_date": str(plan.as_of),
                 },
+                request=request,
             )
             record = ApprovalService.approve(
-                record.pk, approved_by=request.user, property_obj=property_obj
+                record.pk,
+                approved_by=request.user,
+                property_obj=property_obj,
+                request=request,
             )
     return api_response(
         request,
@@ -211,3 +218,123 @@ def retention_plan_execute(request, plan_id):
             "execution_status": execution.execution_status,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# 法律冻结（DOC-100 R-04 / B-04 G-1，2026-12-20）
+#
+# 此前 LegalHold 申请函数 request_legal_hold() 全仓**无任何调用方**，
+# 也没有对应端点——即 B-04 所述「Legal Hold 实际不可用」。本组三条端点
+# 把它接通，并统一经 ApprovalService 产生审批（ARCH-11 1.8-A）。
+# ---------------------------------------------------------------------------
+
+
+@require_POST
+@api_view
+def legal_hold_create(request):
+    """POST /api/v1/privacy/legal-holds —— 申请法律冻结（须经审批生效）。
+
+    权限 privacy.legal_hold；申请人≠审批人；审批通过前冻结不生效。
+    """
+    property_obj = _require_retention_permission(request, "privacy.legal_hold")
+    from apps.api.approval import _json_body
+
+    body = _json_body(request)
+    guest_id = str(body.get("guest_id") or "").strip()
+    reason = str(body.get("reason") or "").strip()
+    if not guest_id:
+        raise ApiError("VALIDATION_ERROR", "必须指定 guest_id。")
+    if not reason:
+        raise ApiError("VALIDATION_ERROR", "申请法律冻结必须填写原因。")
+
+    from apps.guests.models import Guest
+    from apps.guests.retention import request_legal_hold
+
+    guest = Guest.objects.filter(pk=guest_id, property=property_obj).first()
+    if guest is None:
+        raise ApiError("RESOURCE_NOT_FOUND", "住客不存在或不属于当前物业。")
+    record = request_legal_hold(
+        property_obj=property_obj,
+        guest=guest,
+        reason=reason,
+        requested_by=request.user,
+        request=request,
+    )
+    return api_response(
+        request,
+        {"approval_id": record.pk, "status": record.status, "guest_id": guest.pk},
+        status=201,
+    )
+
+
+@require_POST
+@api_view
+def legal_hold_approve(request, record_id):
+    """POST /api/v1/privacy/legal-holds/<record_id>/approve —— 审批并生效。
+
+    审批通过后立即回填 ACTIVE LegalHold（confirm_legal_hold）。
+    申请人不得自批（服务层 SoD 强制）。
+    """
+    property_obj = _require_retention_permission(request, "guests.retention_approve")
+    record = ApprovalRecord.objects.filter(
+        pk=record_id, property=property_obj, action_code="privacy.legal_hold"
+    ).first()
+    if record is None:
+        raise ApiError("RESOURCE_NOT_FOUND", "法律冻结申请不存在或不属于当前物业。")
+    if record.requested_by_id == request.user.pk:
+        raise ApiError("PERMISSION_DENIED", "审批人不得为申请人（职责分离）。")
+
+    from apps.guests.retention import confirm_legal_hold
+
+    with transaction.atomic():
+        if record.status == ApprovalRecord.Status.PENDING:
+            record = ApprovalService.approve(
+                record.pk,
+                approved_by=request.user,
+                property_obj=property_obj,
+                request=request,
+            )
+        elif record.status != ApprovalRecord.Status.APPROVED:
+            raise ApiError("BUSINESS_CONFLICT", "审批已驳回或过期，须重新发起。")
+        hold = confirm_legal_hold(record, request.user)
+    return api_response(
+        request,
+        {
+            "approval_id": record.pk,
+            "status": record.status,
+            "hold_id": hold.pk,
+            "hold_status": hold.hold_status,
+        },
+    )
+
+
+@require_POST
+@api_view
+def legal_hold_release(request, hold_id):
+    """POST /api/v1/privacy/legal-holds/<hold_id>/release —— 解除法律冻结。
+
+    权限 privacy.legal_hold_release；解除原因必填；解除本身也留审计。
+    """
+    property_obj = _require_retention_permission(request, "privacy.legal_hold_release")
+    from apps.api.approval import _json_body
+
+    body = _json_body(request)
+    release_reason = str(body.get("reason") or "").strip()
+    if not release_reason:
+        raise ApiError("VALIDATION_ERROR", "解除法律冻结必须填写原因。")
+
+    from apps.guests.models import LegalHold
+    from apps.guests.retention import release_legal_hold
+
+    hold = LegalHold.objects.filter(pk=hold_id, property=property_obj).first()
+    if hold is None:
+        raise ApiError("RESOURCE_NOT_FOUND", "法律冻结不存在或不属于当前物业。")
+    released = hold
+    try:
+        with transaction.atomic():
+            released = release_legal_hold(
+                hold, approved_by=request.user, release_reason=release_reason
+            )
+    except ValueError as exc:
+        raise ApiError("BUSINESS_CONFLICT", str(exc)) from None
+    return api_response(request, {"hold_id": released.pk, "hold_status": released.hold_status})

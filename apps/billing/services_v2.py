@@ -11,8 +11,59 @@ from decimal import Decimal, InvalidOperation
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
-from apps.billing.models import ApprovalRecord
+from apps.billing.models import ApprovalEvent, ApprovalRecord
 from apps.core.models import AuditEvent
+
+
+def _approval_request_meta(request):
+    """从 Django request 提取审批事件需要的链路元信息（ARCH-11 1.8-B）。
+
+    与 AuditEvent.record 同一口径：request_id 优先取中间件挂的属性，其次
+    取 X-Request-ID 头；ip 取 REMOTE_ADDR；UA 截断到 240 字符。
+    request 为 None（后台任务、管理命令、测试直调）时全部留空，不伪造。
+    """
+    if request is None:
+        return {"request_id": "", "ip": None, "user_agent": ""}
+    return {
+        "request_id": (
+            getattr(request, "request_id", "") or request.META.get("HTTP_X_REQUEST_ID", "")
+        )[:64],
+        "ip": request.META.get("REMOTE_ADDR") or None,
+        "user_agent": (request.META.get("HTTP_USER_AGENT") or "")[:240],
+    }
+
+
+def _record_approval_event(
+    *,
+    record,
+    action,
+    to_status,
+    actor=None,
+    from_status="",
+    reason="",
+    request=None,
+):
+    """落一条审批事件（ARCH-11 项一 / DOC-100 R-08）。
+
+    单一落库入口，避免四个写点各写一份字段映射而漂移。只追加，不改审批
+    记录本身；调用方负责状态机正确性，本函数只负责如实记录。
+    """
+    meta = _approval_request_meta(request)
+    return ApprovalEvent.objects.create(
+        property=record.property,
+        approval_record=record,
+        action=action,
+        from_status=(from_status or "")[:12],
+        to_status=str(to_status)[:12],
+        action_code=record.action_code,
+        entity_type=record.entity_type,
+        entity_id=str(record.entity_id),
+        actor=actor,
+        reason=str(reason or "")[:240],
+        request_id=meta["request_id"],
+        ip=meta["ip"],
+        user_agent=meta["user_agent"],
+    )
 
 
 class BillingInputError(ValueError):
@@ -41,12 +92,16 @@ class ApprovalService:
         reason,
         payload=None,
         expires_hours=48,
+        request=None,
     ):
         """发起审批申请；幂等（同 key 返回已有记录）。
 
         P0-02：action_code 必须已注册、entity_type 必须与登记项一致、
         payload 必须通过字段白名单/长度/敏感值校验；任一不满足直接拒绝，
         不写 ApprovalRecord、不写 AuditEvent。
+
+        ARCH-11 1.8-B：``request`` 用于把 request_id/ip/user_agent 落到
+        审批事件流与审计摘要。后台任务/管理命令不必传（留空即可，不伪造）。
         """
         import hashlib
 
@@ -128,23 +183,40 @@ class ApprovalService:
                     prior_count += 1
                     continue
                 raise
+            # ARCH-11 1.8-A：逐次动作落只追加事件流（幂等返回路径不落，
+            # 因为那不代表新发生了一次动作）。
+            _record_approval_event(
+                record=record,
+                action=ApprovalEvent.Action.REQUEST,
+                from_status="",
+                to_status=ApprovalRecord.Status.PENDING,
+                actor=requested_by,
+                reason=reason,
+                request=request,
+            )
+            # ARCH-11 1.8-C：审计侧收敛为一条带 approval_record_id 的摘要，
+            # 不再复制申请参数（payload 属敏感面，事件流与摘要都不存）。
             AuditEvent.record(
                 action="approval.request",
                 entity_type=entity_type,
                 entity_id=str(entity_id),
                 actor=requested_by,
                 property_obj=property_obj,
-                after={"action_code": action_code, "status": "PENDING"},
+                after={
+                    "action_code": action_code,
+                    "status": "PENDING",
+                    "approval_record_id": record.pk,
+                },
                 reason=reason[:240],
-                request=getattr(requested_by, "_request", None),
+                request=request or getattr(requested_by, "_request", None),
             )
             return record, True
         raise ValueError("审批申请并发冲突，请稍后重试。")
 
     @staticmethod
     @transaction.atomic
-    def approve(record_id, *, approved_by, property_obj):
-        """审批通过：申请人≠审批人（SoD Q-05）；写审计。"""
+    def approve(record_id, *, approved_by, property_obj, request=None):
+        """审批通过：申请人≠审批人（SoD Q-05）；写审计与审批事件。"""
         record = (
             ApprovalRecord.objects.select_for_update()
             .filter(pk=record_id, property=property_obj)
@@ -160,35 +232,63 @@ class ApprovalService:
             record.status = ApprovalRecord.Status.EXPIRED
             record.approved_at = timezone.now()
             record.save(update_fields=("status", "approved_at"))
+            _record_approval_event(
+                record=record,
+                action=ApprovalEvent.Action.EXPIRE,
+                from_status=ApprovalRecord.Status.PENDING,
+                to_status=ApprovalRecord.Status.EXPIRED,
+                actor=approved_by,
+                reason="审批时发现已超时，置为过期",
+                request=request,
+            )
             AuditEvent.record(
                 action="approval.expire",
                 entity_type=record.entity_type,
                 entity_id=record.entity_id,
                 actor=approved_by,
                 property_obj=property_obj,
-                after={"action_code": record.action_code, "status": "EXPIRED"},
+                after={
+                    "action_code": record.action_code,
+                    "status": "EXPIRED",
+                    "approval_record_id": record.pk,
+                },
                 reason=record.reason,
+                request=request,
             )
             return record
         record.status = ApprovalRecord.Status.APPROVED
         record.approved_by = approved_by
         record.approved_at = timezone.now()
         record.save(update_fields=("status", "approved_by", "approved_at"))
+        _record_approval_event(
+            record=record,
+            action=ApprovalEvent.Action.APPROVE,
+            from_status=ApprovalRecord.Status.PENDING,
+            to_status=ApprovalRecord.Status.APPROVED,
+            actor=approved_by,
+            reason=record.reason,
+            request=request,
+        )
         AuditEvent.record(
             action="approval.approve",
             entity_type=record.entity_type,
             entity_id=record.entity_id,
             actor=approved_by,
             property_obj=property_obj,
-            after={"action_code": record.action_code, "status": "APPROVED"},
+            after={
+                "action_code": record.action_code,
+                "status": "APPROVED",
+                "approval_record_id": record.pk,
+            },
             reason=record.reason,
+            request=request,
         )
         return record
 
     @staticmethod
     @transaction.atomic
-    def reject(record_id, *, approved_by, property_obj, reason=""):
-        """审批驳回。"""
+    def reject(record_id, *, approved_by, property_obj, reason="", request=None):
+        """审批驳回；写审计与审批事件。"""
         record = (
             ApprovalRecord.objects.select_for_update()
             .filter(pk=record_id, property=property_obj)
@@ -204,6 +304,15 @@ class ApprovalService:
         record.approved_by = approved_by
         record.approved_at = timezone.now()
         record.save(update_fields=("status", "approved_by", "approved_at"))
+        _record_approval_event(
+            record=record,
+            action=ApprovalEvent.Action.REJECT,
+            from_status=ApprovalRecord.Status.PENDING,
+            to_status=ApprovalRecord.Status.REJECTED,
+            actor=approved_by,
+            reason=reason or "驳回",
+            request=request,
+        )
         AuditEvent.record(
             action="approval.reject",
             entity_type=record.entity_type,
@@ -211,7 +320,12 @@ class ApprovalService:
             actor=approved_by,
             property_obj=property_obj,
             reason=reason or "驳回",
-            after={"action_code": record.action_code, "status": "REJECTED"},
+            after={
+                "action_code": record.action_code,
+                "status": "REJECTED",
+                "approval_record_id": record.pk,
+            },
+            request=request,
         )
         return record
 

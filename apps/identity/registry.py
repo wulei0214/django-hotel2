@@ -122,6 +122,11 @@ MODULE_REGISTRY_V2 = {
                 "guests.retention_request",
                 "guests.retention_approve",
                 "guests.retention_execute",
+                # B-04 G-1（DOC-100 R-04，2026-12-20）：法律冻结申请/解除。
+                # 与上面三项同构：申请权与审批权分离（审批复用
+                # guests.retention_approve），冻结仅在审批通过后生效。
+                "privacy.legal_hold",
+                "privacy.legal_hold_release",
             ),
         },
         "extra_codes": (),
@@ -535,6 +540,28 @@ SPECIAL_PERMISSIONS = (
         "requires_reason": True,
         "requires_confirm": True,
         "note": "隐私数据保留期满清理执行（执行人：值班经理/店长；申请人≠审批人≠执行人）",
+    },
+    # B-04 G-1（DOC-100 R-04 授权，2026-12-20）：法律冻结申请/解除两项专项权限。
+    # 此前 LegalHold 的申请直接裸建 ApprovalRecord、绕过 ApprovalService，
+    # 导致「谁申请、谁审批、何时生效」缺少统一审批链与审计。本组权限归位后，
+    # 冻结必须经审批中心产生 —— 与 retention 三项同构（申请≠审批）。
+    {
+        "key": "legal_hold_request",
+        "codename": "privacy.legal_hold",
+        "module": "guests",
+        "risk": "high",
+        "requires_reason": True,
+        "requires_confirm": True,
+        "note": "申请法律冻结（数据保护/法务；冻结前须经审批，申请人≠审批人）",
+    },
+    {
+        "key": "legal_hold_release",
+        "codename": "privacy.legal_hold_release",
+        "module": "guests",
+        "risk": "high",
+        "requires_reason": True,
+        "requires_confirm": True,
+        "note": "解除法律冻结（须经审批并填解除原因；申请人≠审批人）",
     },
     {
         "key": "refund_request",

@@ -66,6 +66,16 @@ ARCH04_NEW_STACK_CODES = {
     "identity.delete_staffprofile",
 }
 
+# B-04 G-1（DOC-100 R-04，2026-12-20）例外：法律冻结申请/解除两项是**裁定后新增**
+# 的专项权限码，Phase 0（2026-11-10）基线成文时 LegalHold 尚无可用审批链，
+# 因而文档里没有出处。出处为 DOC-100 §1 R-04（授权 G-1～G-4 修复）与
+# B-04 任务卡；实现见 apps/guests/retention.py + apps/api/privacy_center.py。
+# 例外清单必须与注册表 guests 模块 special 元组逐点一致——不得静默扩大。
+LEGAL_HOLD_NEW_CODES = {
+    "privacy.legal_hold",
+    "privacy.legal_hold_release",
+}
+
 
 def _phase0_audit_text():
     """读取 Phase 0 审计文档全文（权限点清单 + 角色快照），供交叉核对。"""
@@ -158,6 +168,7 @@ class RegistryConsistencyTests(TestCase):
             if codename not in audit_text:
                 untraceable.append(item["codename"])
         untraceable = [code for code in untraceable if code not in ARCH04_NEW_STACK_CODES]
+        untraceable = [code for code in untraceable if code not in LEGAL_HOLD_NEW_CODES]
         self.assertEqual(
             untraceable, [], "以下权限码在 Phase 0 审计文档中无出处：" + "；".join(untraceable)
         )
@@ -165,6 +176,13 @@ class RegistryConsistencyTests(TestCase):
         self.assertTrue(
             ARCH04_NEW_STACK_CODES.issubset(staff_codes),
             "ARCH-04 例外码必须属于 staff 模块登记面：" + "；".join(sorted(ARCH04_NEW_STACK_CODES)),
+        )
+        # 与 ARCH-04 例外同样口径核对「登记面」：用模块权限码展开器，
+        # 不直接下钻内部 dict 结构（那样 mypy 会判为 object 不可索引）。
+        guests_codes = set(iter_module_permission_codes(MODULE_REGISTRY_V2["guests"]))
+        self.assertTrue(
+            LEGAL_HOLD_NEW_CODES.issubset(guests_codes),
+            "B-04 例外码必须属于 guests 模块登记面：" + "；".join(sorted(LEGAL_HOLD_NEW_CODES)),
         )
 
     def test_special_tuple_and_special_permissions_are_bidirectionally_consistent(self):

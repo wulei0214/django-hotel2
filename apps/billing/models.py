@@ -143,6 +143,123 @@ class ApprovalRecord(models.Model):
         return f"{self.action_code} {self.entity_type}#{self.entity_id} {self.status}"
 
 
+class ImmutableApprovalEventQuerySet(models.QuerySet):
+    """审批事件只追加：禁止批量改/删，也禁止批量建（须逐条走服务层）。"""
+
+    def update(self, **kwargs):
+        raise ValidationError("审批事件只追加，禁止 update。")
+
+    def delete(self):
+        raise ValidationError("审批事件只追加，禁止批量删除。")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise ValidationError("审批事件只追加，禁止 bulk_update。")
+
+
+class ApprovalEvent(models.Model):
+    """高危审批的只追加事件流（DOC-100 R-08 / ARCH-11 项一，2026-12-20）。
+
+    为什么需要独立事件表：``ApprovalRecord`` 是「当前状态」的不可变事实，
+    只能在 PENDING → 终态之间**改一次**；它无法承载「谁在什么时间、以什么
+    请求链路、从哪个 IP 做了这次决定」这类**逐次发生**的轨迹。审计与合规
+    追问的往往是后者：一次审批被驳回过、又重发再审，历史只剩最后状态时
+    无法复盘。本表把每次动作各落一行，永不覆盖。
+
+    设计边界（裁定明确要求，勿放宽）：
+      * **只追加**：模型层禁 update/delete/bulk_update；无任何修改路径。
+        生产库触发器由 DBA 在具备权限的环境安装（本机 MySQL 无 SUPER，
+        建触发器报 1419，见 DOC-100 C-08），模型层拦截是当前有效护栏。
+      * **不改既有审批语义**：本表是旁路记录，不参与 SoD（Q-05）、状态机
+        与幂等仲裁；``ApprovalRecord`` 仍是唯一权威状态。
+      * **不存敏感载荷**：只存动作、状态流转与请求元信息，不复制
+        ``payload_snapshot``，避免把敏感参数再存一份。
+      * **不含附件**：附件能力按 R-09 未获批准，转 PMS3，本模型不留挂载点。
+    """
+
+    class Action(models.TextChoices):
+        REQUEST = "REQUEST", "发起申请"
+        APPROVE = "APPROVE", "审批通过"
+        REJECT = "REJECT", "审批驳回"
+        EXPIRE = "EXPIRE", "超时过期"
+        CANCEL = "CANCEL", "撤销"
+
+    property: models.ForeignKey = models.ForeignKey(
+        "core.Property",
+        on_delete=models.PROTECT,
+        related_name="approval_events",
+        verbose_name="物业",
+    )
+    approval_record: models.ForeignKey = models.ForeignKey(
+        ApprovalRecord,
+        on_delete=models.PROTECT,
+        related_name="events",
+        verbose_name="审批记录",
+        help_text="指向 ApprovalRecord（权威状态）；本表只记录逐次动作",
+    )
+    action: models.CharField = models.CharField(
+        max_length=16, choices=Action.choices, verbose_name="事件动作"
+    )
+    from_status: models.CharField = models.CharField(
+        max_length=12, blank=True, verbose_name="原状态"
+    )
+    to_status: models.CharField = models.CharField(max_length=12, verbose_name="目标状态")
+    action_code: models.CharField = models.CharField(max_length=64, verbose_name="审批动作代码快照")
+    entity_type: models.CharField = models.CharField(max_length=64, verbose_name="目标实体类型快照")
+    entity_id: models.CharField = models.CharField(max_length=64, verbose_name="目标实体ID快照")
+    actor: models.ForeignKey = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="approval_events",
+        verbose_name="操作人",
+        help_text="系统触发（如超时过期）为空",
+    )
+    reason: models.CharField = models.CharField(
+        max_length=240, blank=True, verbose_name="原因/说明"
+    )
+    request_id: models.CharField = models.CharField(
+        max_length=64, blank=True, verbose_name="请求链路ID"
+    )
+    ip: models.GenericIPAddressField = models.GenericIPAddressField(
+        null=True, blank=True, verbose_name="来源IP"
+    )
+    user_agent: models.CharField = models.CharField(
+        max_length=240, blank=True, verbose_name="User-Agent"
+    )
+    created_at: models.DateTimeField = models.DateTimeField(
+        auto_now_add=True, verbose_name="发生时间"
+    )
+
+    objects = models.Manager.from_queryset(ImmutableApprovalEventQuerySet)()
+
+    class Meta:
+        verbose_name = "审批事件"
+        verbose_name_plural = "审批事件"
+        ordering = ("-created_at", "-id")
+        indexes = [
+            models.Index(fields=("property", "created_at"), name="idx_approval_evt_prop_time"),
+            models.Index(
+                fields=("approval_record", "created_at"), name="idx_approval_evt_rec_time"
+            ),
+            models.Index(
+                fields=("property", "action", "created_at"), name="idx_approval_evt_action"
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        """只允许创建；任何对已存在行的保存一律拒绝。"""
+        if not self._state.adding:
+            raise ValidationError("审批事件只追加，禁止修改。")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("审批事件只追加，不可删除")
+
+    def __str__(self):
+        return f"{self.action} {self.action_code} {self.from_status}->{self.to_status}"
+
+
 class Folio(models.Model):
     """住客账单（户头）：V1.1 M-04 支持多账单（主账/住客/公司/内部/押金）。
 

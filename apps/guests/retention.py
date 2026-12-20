@@ -346,22 +346,33 @@ def anonymize_guest(guest):
     return True
 
 
-def request_legal_hold(*, property_obj, guest, reason, requested_by, idempotency_key):
-    """申请法律冻结：创建 ApprovalRecord（PENDING）——审批通过后回填 LegalHold。
+def request_legal_hold(
+    *, property_obj, guest, reason, requested_by, idempotency_key=None, request=None
+):
+    """申请法律冻结：经 ApprovalService 产生 PENDING 审批，通过后回填 LegalHold。
 
-    申请人不得自批（审批模型保证）；冻结在 LegalHold.ACTIVE 前不生效，
-    审批通过由审批中心调 confirm_legal_hold 完成回填。
+    ARCH-11 1.8-A（DOC-100 R-08）：本函数此前**直接裸建 ApprovalRecord**，
+    绕过了 ApprovalService，因此没有统一的状态机校验、SoD 判定、幂等仲裁，
+    也不落审批事件与带链路信息的审计摘要。现改走唯一审批入口。
+
+    语义不变：冻结在 LegalHold.ACTIVE 前不生效；申请人不得自批；审批通过后
+    由审批中心调 confirm_legal_hold 回填。
+
+    ``idempotency_key`` 保留形参以兼容既有调用方，但**不再由调用方决定**
+    ——审批服务按「物业+动作+目标+申请人」统一派生幂等键，避免两套口径。
     """
-    return ApprovalRecord.objects.create(
-        property=property_obj,
+    from apps.billing.services_v2 import ApprovalService
+
+    return ApprovalService.request_approval(
+        property_obj=property_obj,
         action_code=ACTION_LEGAL_HOLD,
         entity_type="Guest",
         entity_id=str(guest.pk),
         requested_by=requested_by,
-        reason=reason[:240],
-        idempotency_key=idempotency_key,
-        payload_snapshot={"guest_id": guest.pk, "booking_hint": reason[:80]},
-    )
+        reason=reason,
+        payload={"guest_id": guest.pk, "booking_hint": str(reason or "")[:80]},
+        request=request,
+    )[0]
 
 
 def confirm_legal_hold(approval_record, approved_by):

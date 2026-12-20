@@ -354,6 +354,22 @@ urlpatterns = [
         privacy_center.retention_plan_execute,
         name="privacy_retention_plan_execute",
     ),
+    # --- 法律冻结（DOC-100 R-04 / B-04 G-1）；申请/审批/解除一律经审批中心 ---
+    path(
+        "privacy/legal-holds",
+        privacy_center.legal_hold_create,
+        name="privacy_legal_hold_create",
+    ),
+    path(
+        "privacy/legal-holds/<int:record_id>/approve",
+        privacy_center.legal_hold_approve,
+        name="privacy_legal_hold_approve",
+    ),
+    path(
+        "privacy/legal-holds/<int:hold_id>/release",
+        privacy_center.legal_hold_release,
+        name="privacy_legal_hold_release",
+    ),
     # --- Reservation 管理 (V1.1 Phase 1) ---
     path("reservations-mgmt", reservation_center.reservation_list, name="reservation_mgmt_list"),
     path(

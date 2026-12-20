@@ -5912,6 +5912,76 @@ op(
     "审批绑定的计划须与本次执行一致；LegalHold 与未结业务自动跳过。",
 )
 
+# ---- 法律冻结（DOC-100 R-04 / B-04 G-1，2026-12-20）----
+op(
+    "/privacy/legal-holds",
+    "post",
+    "隐私清理",
+    "申请法律冻结（须经审批，审批前不生效）",
+    status="verified",
+    permission="有效员工 + privacy.legal_hold + 目标物业有效任职",
+    body=s_obj(
+        {
+            "guest_id": s_int("住客主键。"),
+            "reason": s_str("冻结原因（必填）。"),
+        },
+        required=["guest_id", "reason"],
+    ),
+    ok=(("201", "已创建待审批记录，返回审批 ID 与状态"),),
+    data=s_obj(
+        {
+            "approval_id": s_int(),
+            "status": s_str("审批状态（PENDING）。"),
+            "guest_id": s_int(),
+        }
+    ),
+    errors=E_STAFF_CONFLICT,
+    notes="只创建待审批记录；LegalHold 在审批通过后才生效。"
+    "申请走 ApprovalService 统一入口（ARCH-11 1.8-A），落审批事件流。",
+)
+
+op(
+    "/privacy/legal-holds/{record_id}/approve",
+    "post",
+    "隐私清理",
+    "审批法律冻结申请并使其生效",
+    status="verified",
+    permission="有效员工 + guests.retention_approve + 目标物业有效任职",
+    path_params=[("record_id", "审批记录 ID（申请返回的 approval_id）。")],
+    no_body=True,
+    ok=(("200", "审批通过，冻结已生效"),),
+    data=s_obj(
+        {
+            "approval_id": s_int(),
+            "status": s_str("审批状态（APPROVED）。"),
+            "hold_id": s_int(),
+            "hold_status": s_str("冻结状态（ACTIVE）。"),
+        }
+    ),
+    errors=E_STAFF_CONFLICT,
+    notes="申请人不得自批（Q-05 SoD）；已批准时幂等返回并回填冻结。",
+)
+
+op(
+    "/privacy/legal-holds/{hold_id}/release",
+    "post",
+    "隐私清理",
+    "解除法律冻结",
+    status="verified",
+    permission="有效员工 + privacy.legal_hold_release + 目标物业有效任职",
+    path_params=[("hold_id", "法律冻结 ID。")],
+    body=s_obj({"reason": s_str("解除原因（必填）。")}, required=["reason"]),
+    ok=(("200", "冻结已解除"),),
+    data=s_obj(
+        {
+            "hold_id": s_int(),
+            "hold_status": s_str("冻结状态（RELEASED）。"),
+        }
+    ),
+    errors=E_STAFF_CONFLICT,
+    notes="解除原因必填并留审计；已解除（RELEASED）再次解除返回 409。",
+)
+
 # ========== 文档 ==========
 op(
     "/openapi.json",

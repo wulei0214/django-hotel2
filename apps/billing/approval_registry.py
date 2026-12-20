@@ -291,6 +291,30 @@ class ApprovalActionRegistry:
             validate_entity=validate_retention_execution_entity,
             sod_rule="申请人≠审批人≠执行人（三人分离，Q-05 SoD）",
         ),
+        # ---- ARCH-11 1.8-A（DOC-100 R-08，2026-12-20）：法律冻结进审批中心 ----
+        # 此前 LegalHold 申请直接裸建 ApprovalRecord，绕过 ApprovalService，
+        # 于是没有统一的状态机校验、SoD、幂等与审计摘要。登记进注册表后，
+        # 冻结/解除一律经 ApprovalService.request_approval 产生。
+        "privacy.legal_hold": ApprovalActionSpec(
+            action_code="privacy.legal_hold",
+            entity_type="Guest",
+            title="申请法律冻结",
+            request_permission="privacy.legal_hold",
+            approve_permission="guests.retention_approve",
+            executor="apps.guests.retention.confirm_legal_hold",
+            payload_fields={"guest_id": 20, "booking_hint": 80},
+            sod_rule="申请人≠审批人（Q-05 SoD）；冻结仅审批通过后生效",
+        ),
+        "privacy.legal_hold_release": ApprovalActionSpec(
+            action_code="privacy.legal_hold_release",
+            entity_type="LegalHold",
+            title="解除法律冻结",
+            request_permission="privacy.legal_hold_release",
+            approve_permission="guests.retention_approve",
+            executor="apps.guests.retention.release_legal_hold",
+            payload_fields={"hold_id": 20, "release_reason": 240},
+            sod_rule="申请人≠审批人（Q-05 SoD）；解除须填原因并留审计",
+        ),
     }
 
     # 待实现动作登记区（P0-02 §1）：不得出现在 _ACTIONS，仅作台账。
