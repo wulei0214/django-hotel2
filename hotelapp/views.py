@@ -49,7 +49,7 @@ from apps.identity.authorization import AuthorizationService
 from apps.identity.decorators import pms_permission_required
 from apps.identity.registry import legacy_module_gate_keys, module_gate_open
 
-from .models import Accommodation, Client, Folio, Food, Order, Park, Room, Vip
+from .models import Client, Food, Order, Park, Room, Vip
 
 MODULE_REGISTRY = {key: module_gate_open(key) for key in legacy_module_gate_keys()}
 
@@ -674,46 +674,25 @@ def no_show_one(request):
 
 @staff_required
 def folio_api(request):
-    """电子账单数据：订单的全部 Folio 凭证 + 聚合（应收/押金/已收/余额）。
+    """旧账单数据入口已退役（410 Gone）。
 
-    V2 E-30：账单属于客房订单业务域，需 view_accommodation 权限——
-    仅持员工登录身份（如客房服务员）不得读取住客账务。
+    DOC-100 R-13 / B-06（2026-12-20）：该入口原返回 404「订单不存在」，
+    容易被误读成「资源不存在」而非「入口已退役」，也让调用方无从得知
+    正确的迁移目标。现按裁定改为 410，明确指向 PMS2 账单中心。
+
+    账单读取的唯一权威入口：
+      * 页面：/manage/finance/（账单中心）
+      * API：/api/v1/billing/...（apps/api/billing_center.py）
+
+    权限语义不降级：仍先校验 view_accommodation，无权限者得到 403 而非
+    410——避免用「已退役」掩盖越权探测。
     """
     if not _has_permission(request, "hotelapp.view_accommodation"):
         raise PermissionDenied("查看账单需要客房订单查看权限")
-    oid = request.GET.get("id")
-    try:
-        item = Accommodation.objects.get(id=oid)
-    except (Accommodation.DoesNotExist, ValueError):
-        return HttpResponse("订单不存在", status=404)
-    rows = [
-        {"类型": f.类型, "金额": f.金额, "事由": f.事由, "日期": f.日期, "经手人": f.经手人 or ""}
-        for f in Folio.objects.filter(order=item).order_by("id")
-    ]
-    due = deposit = paid = 0.0
-    for f in rows:
-        try:
-            amt = float(f["金额"])
-        except (TypeError, ValueError):
-            continue
-        if f["类型"] in ("房费", "消费"):
-            due += amt
-        elif f["类型"] == "押金":
-            deposit += amt
-        elif f["类型"] == "收款":
-            paid += amt
-    balance = round(deposit + paid - due, 2)
-    return JsonResponse(
-        {
-            "rows": rows,
-            "due": f"{due:.2f}",
-            "deposit": f"{deposit:.2f}",
-            "paid": f"{paid:.2f}",
-            "balance": f"{balance:.2f}",
-            "guest": item.顾客id.姓名,
-            "room": str(item.客房编号.房间号),
-            "status": item.状态 or "待确认",
-        }
+    return HttpResponse(
+        "该旧账单入口已退役（410 Gone）。请使用 PMS2 账单中心："
+        "/manage/finance/（API：/api/v1/billing/）。",
+        status=410,
     )
 
 

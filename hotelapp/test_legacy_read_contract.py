@@ -9,7 +9,7 @@
   3  /search_accomodation/（E2 页面家族 POST 查询）      Ⅱ    ARCH-02 REDIRECT → /manage/reservations/
   4  /api/v1/front-desk/legacy-reservations   E3       Ⅲ    数据源切归档查询通道
   5  /api/v1/front-desk/legacy-reservations/<id>  E4   Ⅱ    数据源切归档查询通道
-  6  /folio/            folio_api                     Ⅰ    D3-4 甲：只登记不动码
+  6  /folio/            folio_api                     Ⅰ    ARCH-02 R2：404 → 410 退役（DOC-100 R-13 / B-06，2026-12-20）
   7  /show_order/                                     Ⅲ    餐饮 module_gate 默认关闭
   8  /search_order/                                   Ⅲ    同上
   9  /export/order/                                   Ⅲ    同上（gate 先于权限判定）
@@ -238,28 +238,42 @@ class LegacyReservationDetailContractTests(LegacyReadContractBase):
         self.assertEqual(response.json()["error"]["code"], "PERMISSION_DENIED")
 
 
-class FolioApiContractTests(LegacyReadContractBase):
-    """入口 6 /folio/（folio_api，Ⅰ 类财务管辖）：D3-4 甲只登记不动码，契约现状钉住。"""
+class FolioApiRetiredContractTests(LegacyReadContractBase):
+    """入口 6 /folio/（folio_api）：ARCH-02 R2，404 → 410 退役。
 
-    def test_front_desk_gets_aggregate_json_keys(self):
+    DOC-100 R-13 / B-06（2026-12-20）裁定：该入口原返回 404「订单不存在」，
+    易被误读为「资源不存在」而非「入口已退役」，改为 410 并指向新账单入口。
+    本类钉住退役契约：状态码、迁移提示、权限不降级三点。
+    """
+
+    def test_any_request_returns_410_gone(self):
+        """不论订单是否存在，一律 410——不再泄漏订单存在性。"""
         order = _make_legacy_chain(2)
         self.client.force_login(self.front)
         response = self.client.get("/folio/", {"id": order.id})
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        for key in ("rows", "due", "deposit", "paid", "balance", "guest", "room", "status"):
-            self.assertIn(key, payload, key)
-        self.assertEqual(payload["status"], "已入住")
-        self.assertEqual(payload["guest"], "契约住客2")
-        self.assertEqual(payload["rows"][0]["类型"], "房费")
+        self.assertEqual(response.status_code, 410)
 
-    def test_unknown_order_gets_404_text(self):
+    def test_unknown_order_also_returns_410_not_404(self):
+        """回归：旧「订单不存在」404 语义已废止，未知 id 同样是 410。"""
         self.client.force_login(self.front)
         response = self.client.get("/folio/", {"id": "999999"})
-        self.assertEqual(response.status_code, 404)
-        self.assertContains(response, "订单不存在", status_code=404)
+        self.assertEqual(response.status_code, 410)
+        self.assertNotEqual(response.status_code, 404)
 
-    def test_housekeeper_gets_403(self):
+    def test_response_points_to_new_billing_entry(self):
+        """提示必须给出迁移目标，否则调用方无从改起。"""
+        order = _make_legacy_chain(2)
+        self.client.force_login(self.front)
+        response = self.client.get("/folio/", {"id": order.id})
+        self.assertContains(response, "/manage/finance/", status_code=410)
+        self.assertContains(response, "/api/v1/billing/", status_code=410)
+        self.assertContains(response, "已退役", status_code=410)
+
+    def test_permission_not_downgraded_housekeeper_still_403(self):
+        """权限不得因退役而降级：无 view_accommodation 者仍是 403，不是 410。
+
+        否则「已退役」会成为掩盖越权探测的挡箭牌。
+        """
         order = _make_legacy_chain(3)
         self.client.force_login(self.housekeeper)
         response = self.client.get("/folio/", {"id": order.id})

@@ -27,12 +27,32 @@ from apps.billing.legacy_archive import ARCHIVE_SPECS, ArchiveSpec, get_spec_by_
 from apps.core.models import AuditEvent
 
 # 对外表键 → 源表名（URL 友好，避免在 URL 里暴露裸表名）。
+#
+# ⛔ 永久禁止：``staff`` 不得加入本表，也不得新增任何映射到 staff 源表的键。
+#
+# 依据（DOC-100 R-11 / Q-03 D8 + R-07 C12，负责人 2026-11-28 裁定）：
+#   * 财务薪酬「只读」方案 D1 为**①不授权**——财务不获得任何薪酬读取能力；
+#   * C12 明确薪酬/工龄**不迁移**，旧 staff 表仅作归档查证，不新增字段、
+#     不新增读权限；
+#   * 旧 staff 表含明文薪酬/工龄列。一旦它出现在本通道，任何持
+#     ``hotelapp.finance_access`` 的账号即可绕过薪酬权限读到明文薪酬，
+#     形成不可接受的越权读面。
+#   * 替代读面 = **无**：不得以 ``identity.view_staffprofile`` 或任何通用
+#     查看码变相恢复薪酬可见性。
+#
+# 守卫：apps/billing/test_legacy_archive_staff_guard.py 断言本表不含 staff，
+# 且任何可能指向 staff 的表名/别名都不得出现。新增键前先看该测试。
 TABLE_KEYS: dict[str, str] = {
     "folios": "folio",
     "finance-records": "finance_record",
     "night-audits": "night_audit",
     "accommodations": "accommodation",
 }
+
+# 明文禁入的源表名（守卫测试与运行期自检共用同一份清单，避免两处口径分叉）。
+# 覆盖 db_table 名（staff / hotelapp_staff）与 Django 的 app_label.ModelName
+# 写法（hotelapp.staff），后者常被误当作源表名传入。
+FORBIDDEN_TABLE_NAMES: frozenset[str] = frozenset({"staff", "hotelapp_staff", "hotelapp.staff"})
 
 # 需脱敏的归档列（§4.1 第 1 条：电话/身份证完整值不得出现在任何输出）。
 MASKED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -59,11 +79,20 @@ def mask_phone(value: Any) -> Any:
 
 
 def resolve_spec(table_key: str) -> ArchiveSpec:
+    """把对外表键解析为归档规格；staff 类表在解析入口即被拒绝。
+
+    运行期兜底（对应 TABLE_KEYS 上方 ⛔ 永久禁止段）：即使有人误把 staff
+    加进 TABLE_KEYS，本函数也会拒绝，而不是把明文薪酬表交给查询通道。
+    守卫测试 ``test_legacy_archive_staff_guard.py`` 同时锁定静态清单。
+    """
     source_table = TABLE_KEYS.get(str(table_key or "").strip())
     if source_table is None:
         raise LegacyArchiveQueryError(
             f"未知归档表 {table_key!r}；可选：{', '.join(sorted(TABLE_KEYS))}"
         )
+    if str(source_table).strip().lower() in FORBIDDEN_TABLE_NAMES:
+        # 不把内部裁定细节暴露给调用方，只给稳定的拒绝语义。
+        raise LegacyArchiveQueryError(f"未知归档表 {table_key!r}；该源表不在归档查询通道范围内")
     return get_spec_by_table(source_table)
 
 

@@ -447,7 +447,11 @@ class NightAuditIdempotencyTests(TestCase):
 
 
 class FolioAccessGateTests(TestCase):
-    """V2 E-30：账单数据需要客房订单查看权限，客房服务员拒绝"""
+    """V2 E-30 权限门禁 + ARCH-02 R2 退役契约（DOC-100 R-13 / B-06）。
+
+    该入口已于 2026-12-20 退役为 410。权限语义**不降级**：
+    无 view_accommodation 者仍得 403，有权限者得 410 并被告知迁移目标。
+    """
 
     def setUp(self):
         from hotelapp.models import Accommodation, Room
@@ -465,10 +469,12 @@ class FolioAccessGateTests(TestCase):
         response = self.client.get("/folio/", {"id": self.acc.id})
         self.assertEqual(response.status_code, 403, "客房服务员不得读取住客账务")
 
-    def test_front_desk_can_read_folio(self):
+    def test_front_desk_gets_410_gone_with_migration_target(self):
+        """有权限者不再拿到账单数据：入口已退役为 410，并指向新账单中心。"""
         self.client.force_login(self.fd)
         response = self.client.get("/folio/", {"id": self.acc.id})
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 410, "旧账单入口已退役（ARCH-02 R2）")
+        self.assertContains(response, "/manage/finance/", status_code=410)
 
 
 class SensitiveFieldMaskingTests(TestCase):
