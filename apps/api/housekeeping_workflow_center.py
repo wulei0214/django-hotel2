@@ -474,3 +474,45 @@ def ticket_cancel(request, ticket_id):
     except HousekeepingOperationError as exc:
         _map_error(exc)
     return api_response(request, _ticket_dto(ticket))
+
+
+@require_POST
+@api_view
+@idempotent
+def ticket_restore_room(request, ticket_id):
+    """显式恢复房态为可用（MC11 HK-07 / DOC-100 B-07）。
+
+    为什么需要独立入口：取消工单**不回滚**房态（``ticket_cancel`` 只改工单
+    状态），若没有显式的恢复动作，房间会长期停在停用状态、无路可回。
+    本入口把这个判断变成一次可审计的人工决策：
+
+      * 权限：``inventory.maintenance_manage``（与取消/验收同门槛）；
+      * 原因必填（服务层强制，1~240 字符）；
+      * 仅允许对**已取消/已验收**的工单恢复，维修中/待验收一律拒绝，
+        防止绕过工单验收直接放房；
+      * 每次实际恢复落 ``maintenance.room_status_restored`` 审计。
+
+    响应回 ``{room, changed, ticket}``：``changed=false`` 表示房间本已可用，
+    幂等不重复写审计。
+    """
+    property_obj, user = _context(request, "inventory.maintenance_manage")
+    _ticket_or_404(property_obj, ticket_id)
+    reason = str(parse_json_object(request).get("reason", "") or "")
+    try:
+        room, changed, ticket = task_services.restore_room_maintenance_status(
+            property_obj=property_obj, ticket_id=ticket_id, actor=user, reason=reason
+        )
+    except HousekeepingOperationError as exc:
+        _map_error(exc)
+    return api_response(
+        request,
+        {
+            "room": {
+                "id": room.pk,
+                "number": room.number,
+                "maintenance_status": room.maintenance_status,
+            },
+            "changed": changed,
+            "ticket": _ticket_dto(ticket),
+        },
+    )

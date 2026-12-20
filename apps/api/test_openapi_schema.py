@@ -423,7 +423,8 @@ class PMS2ContractStatusTests(TestCase):
         # TASK-04 前台取消 PENDING 预订 +1（POST /front-desk/reservations/{booking_no}/cancel）
         # T02-3 隐私清理 3 条端点 +3（POST /privacy/retention/plans、
         # /plans/{plan_id}/approve、/plans/{plan_id}/execute）
-        self.assertEqual(business, 176, "业务 operation 应为 176 个（排除 openapi.json 自身）")
+        # MC11 HK-07 显式恢复房态 +1（POST /maintenance/tickets/{id}/restore-room，DOC-100 B-07）
+        self.assertEqual(business, 177, "业务 operation 应为 177 个（排除 openapi.json 自身）")
 
     def test_no_operation_is_marked_planned(self):
         """全部 60 条路由均已实现，不允许出现 planned 端点（虚构计划外接口）。"""

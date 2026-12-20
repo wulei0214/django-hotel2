@@ -150,3 +150,26 @@ class CenterTemplateRegressionTests(SimpleTestCase):
         self.assertIn("state.folioOpen = false", source)  # openDrawer 复位
         self.assertIn("if (state.folioOpen) await loadFolio(bookingNo);", source)
         self.assertIn("state.folioOpen = true; loadFolio(bookingNo)", source)
+
+    def test_housekeeping_cancelled_ticket_offers_restore_room_action(self):
+        """MC11 HK-07 / DOC-100 B-07：已取消工单必须提供**可点的**恢复房态
+        入口，而不只是一行提示文字。
+
+        为什么锁这里：此前 CANCELLED 分支只渲染「需另行执行维修恢复」的
+        span，没有任何动作按钮，房间取消工单后长期停在停用状态无路可回。
+        该缺口只存在于模板层——服务端 410/409 逻辑都正确，单测不会发现。
+        故用模板契约测试钉住：按钮、确认、原因必填、端点、响应形状归一化。
+        """
+        source = self.read_template("housekeeping_center.html")
+        # 入口存在且调用真实端点
+        self.assertIn('"/api/v1/maintenance/tickets/"', source)
+        self.assertIn('"restore-room"', source)
+        self.assertIn('"恢复房态"', source)
+        # 二次确认 + 原因必填（裁定要求：恢复是一次可审计的人工决策）
+        self.assertIn("确认把房间", source)
+        self.assertIn("请填写恢复房态的原因", source)
+        self.assertIn("恢复房态必须填写原因", source)
+        # 响应形状归一化：restore-room 回 {room, changed, ticket}，需转工单视角
+        self.assertIn('action === "restore-room" && data && data.ticket', source)
+        # 不得再出现「只提示、无动作」的旧写法
+        self.assertNotIn("工单已取消；房间停用未解除，需另行执行维修恢复", source)

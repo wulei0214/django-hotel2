@@ -542,3 +542,77 @@ def cancel_maintenance_ticket(*, property_obj, ticket_id, actor, reason):
         reason[:240],
     )
     return ticket
+
+
+# 允许通过本入口恢复可售的工单终态：工单已取消、或已验收通过。
+# OPEN/IN_PROGRESS/PENDING_VERIFY 属「维修未完结」，不得借本入口恢复。
+_RESTORE_ALLOWED_TICKET_STATUSES = frozenset(
+    {
+        MaintenanceTicket.TicketStatus.CANCELLED,
+        MaintenanceTicket.TicketStatus.VERIFIED,
+        MaintenanceTicket.TicketStatus.RESTORED,
+    }
+)
+
+
+@transaction.atomic
+def restore_room_maintenance_status(*, property_obj, ticket_id, actor, reason):
+    """显式恢复房态为 NORMAL（MC11 HK-07 / DOC-100 B-07）。
+
+    语义边界（裁定要点，勿改动）：
+      * **取消工单不回滚房态**：``cancel_maintenance_ticket`` 只把工单置
+        CANCELLED，房态仍停在停用状态。这是刻意保留的语义——取消不等于
+        房间已可用，须有人明确判断后再恢复。
+      * 本函数是该判断的**唯一显式入口**：必须是人工动作、必须填原因、
+        必须持维修管理权限，并且每次恢复都落审计。
+      * 恢复动作本身复用 ``change_maintenance_status``（房态唯一写入口），
+        因此库存 out_of_service 同步、状态流转校验、审计口径全部继承，
+        不在本函数内另写一套房态逻辑。
+
+    前置校验：
+      * 工单必须存在且属当前物业；
+      * 工单终态必须属「已取消/已验收」，未完结工单拒绝（防止绕过验收）；
+      * 房间当前必须处于停用状态（OUT_OF_ORDER / OUT_OF_SERVICE），
+        已是 NORMAL 则幂等返回、不重复写审计。
+
+    返回 (room, changed, ticket)。
+    """
+    _require(actor, property_obj, "inventory.maintenance_manage", "缺少维修管理权限。")
+    reason = str(reason or "").strip()
+    if not reason:
+        raise HousekeepingOperationError("恢复房态必须填写原因。")
+    if len(reason) > 240:
+        raise HousekeepingOperationError("恢复房态原因不得超过 240 个字符。")
+
+    ticket = _ticket_or_error(property_obj, ticket_id)
+    if ticket.status not in _RESTORE_ALLOWED_TICKET_STATUSES:
+        raise HousekeepingOperationError(
+            "该工单尚未完结（维修中/待验收），不得恢复房态；请先走工单验收通过。"
+        )
+
+    room, changed = change_maintenance_status(
+        property_obj=property_obj,
+        room_id=ticket.room_id,
+        target_status=Room.MaintenanceStatus.NORMAL,
+        reason=f"工单 {ticket.ticket_no} 恢复房态：{reason}"[:240],
+        changed_by=actor,
+        # 恢复路径经工单判定，故豁免「活跃工单」拦截（该拦截仍对直接
+        # 房态登记生效，不受本入口影响）。
+        allow_ticket_id=ticket.pk,
+    )
+    if changed:
+        _audit(
+            "maintenance.room_status_restored",
+            "MaintenanceTicket",
+            ticket.pk,
+            actor,
+            property_obj,
+            {"maintenance_status": Room.MaintenanceStatus.OUT_OF_ORDER},
+            {
+                "maintenance_status": room.maintenance_status,
+                "ticket_status": ticket.status,
+                "room_id": room.pk,
+            },
+            reason[:240],
+        )
+    return room, changed, ticket

@@ -28,7 +28,8 @@
 ## 2. OpenAPI 契约
 
 - 权威快照：`docs/PMS2.0_当前版本/03_API接口与前后端规范/接口文档/openapi.json`；兼容镜像：`docs/接口文档/openapi.json`。
-- **现值（2026-11-28 现取现核，生效提交 `bfc2fb4`）**：OpenAPI **3.1.0**，**175 paths / 177 HTTP operations**；双快照**逐字节一致**（SHA-256 `1905A98F541EFF6CA5748EB6BB20CD294366928EF7CE753670B41E38C98433F1`），**1,380,530 字节**。`bfc2fb4`（房态次级列表搜索参数按小节隔离）新增 `q`／`rate_q`／`inventory_q` 查询参数，paths/operations 计数不变。
+- **现值（2026-12-20 现取现核）**：OpenAPI **3.1.0**，**176 paths / 178 HTTP operations**；双快照**逐字节一致**（SHA-256 `4B9F416138EFEEECEF8CA53EE983F7923E0F4E9710509FCB942CC7565D0483C4`），**1,390,043 字节**。**变更来源**：MC11 HK-07 新增 `POST /maintenance/tickets/{ticket_id}/restore-room`（DOC-100 R-14 / B-07，2026-12-20）。
+- **订正记录（2026-12-20）**：上一版现值 175 paths / 177 operations、SHA-256 `1905A98F…`、1,380,530 字节系 `bfc2fb4` 时点值，因 B-07 新增 1 个 operation 而刷新；新 paths/operations/字节/SHA 均由命令现取，未沿用旧值。
 - **订正记录（2026-11-28）**：本节 2026-11-27 版曾把 `bfc2fb4` 的已入库契约写作「工作区未提交改动、不得引用」——该提醒随 `bfc2fb4` 入库而失效，现值以本节为准（本次为文档与代码一致性审计遗留项的收口订正）。
 - 守卫：`apps/api/test_openapi_schema.py` 逐字节断言两快照一致；`openapi-snapshot.yml` 负责导出与镜像同步。**两路径冻结，禁止第三份快照**。
 

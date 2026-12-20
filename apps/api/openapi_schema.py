@@ -5191,7 +5191,15 @@ for _path, _summary, _body, _notes in (
         "/maintenance/tickets/{ticket_id}/cancel",
         "取消未派工工单",
         s_obj({"reason": s_str("取消原因。")}, required=("reason",)),
-        "仅 OPEN 可取消。",
+        "仅 OPEN 可取消。取消不回滚房态（需经 restore-room 显式恢复）。",
+    ),
+    (
+        "/maintenance/tickets/{ticket_id}/restore-room",
+        "显式恢复房态为可用",
+        s_obj({"reason": s_str("恢复原因（必填，1~240 字符）。")}, required=("reason",)),
+        "MC11 HK-07：仅对已取消/已验收工单可恢复；维修中/待验收拒绝（不得绕过验收）。"
+        "复用 change_maintenance_status 唯一写入口并落 maintenance.room_status_restored 审计；"
+        "房间本已可用时 changed=false 幂等返回。",
     ),
 ):
     op(

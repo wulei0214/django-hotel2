@@ -30382,7 +30382,7 @@
           "清洁与维修"
         ],
         "summary": "取消未派工工单",
-        "description": "仅 OPEN 可取消。\n\n权限要求：有效员工 + inventory.maintenance_manage（净房/维修高危动作）。\n\n契约状态 verified：字段与错误结构经源码核实并有端点级测试覆盖。",
+        "description": "仅 OPEN 可取消。取消不回滚房态（需经 restore-room 显式恢复）。\n\n权限要求：有效员工 + inventory.maintenance_manage（净房/维修高危动作）。\n\n契约状态 verified：字段与错误结构经源码核实并有端点级测试覆盖。",
         "operationId": "post_maintenance_tickets_ticket_id_cancel",
         "responses": {
           "200": {
@@ -30617,6 +30617,264 @@
                   "reason": {
                     "type": "string",
                     "description": "取消原因。"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "PMS2Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/maintenance/tickets/{ticket_id}/restore-room": {
+      "post": {
+        "tags": [
+          "清洁与维修"
+        ],
+        "summary": "显式恢复房态为可用",
+        "description": "MC11 HK-07：仅对已取消/已验收工单可恢复；维修中/待验收拒绝（不得绕过验收）。复用 change_maintenance_status 唯一写入口并落 maintenance.room_status_restored 审计；房间本已可用时 changed=false 幂等返回。\n\n权限要求：有效员工 + inventory.maintenance_manage（净房/维修高危动作）。\n\n契约状态 verified：字段与错误结构经源码核实并有端点级测试覆盖。",
+        "operationId": "post_maintenance_tickets_ticket_id_restore_room",
+        "responses": {
+          "200": {
+            "description": "工单状态变更结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "{data, meta} 统一成功封套（apps.core.api_contract.api_response）。",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "",
+                      "properties": {
+                        "changed": {
+                          "type": "boolean",
+                          "description": ""
+                        },
+                        "id": {
+                          "type": "integer",
+                          "description": ""
+                        },
+                        "ticket_no": {
+                          "type": "string",
+                          "description": ""
+                        },
+                        "room_id": {
+                          "type": "integer",
+                          "description": ""
+                        },
+                        "category": {
+                          "type": "string",
+                          "description": ""
+                        },
+                        "severity": {
+                          "type": "string",
+                          "description": "LOW/NORMAL/HIGH。"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "OPEN/IN_PROGRESS/PENDING_VERIFY/VERIFIED/CANCELLED。"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": ""
+                        },
+                        "from_date": {
+                          "type": "string",
+                          "description": "",
+                          "format": "date"
+                        },
+                        "to_date": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "description": "",
+                              "format": "date"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "assigned_to": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "description": ""
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "verified_by": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "description": ""
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "verified_at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "description": "",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/ResponseMeta"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或 JSON 请求体校验失败（VALIDATION_ERROR）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或认证凭据无效（AUTHENTICATION_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前员工/岗位无权执行此操作（PERMISSION_DENIED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不属于当前物业（RESOURCE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误（INTERNAL_ERROR）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "物业上下文不可用（PROPERTY_UNAVAILABLE / RESOURCE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "业务状态冲突、库存冲突或幂等冲突（BUSINESS_CONFLICT）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-contract-status": "verified",
+        "x-authentication": "Django Session Cookie + 员工任职",
+        "x-required-permission": "有效员工 + inventory.maintenance_manage（净房/维修高危动作）",
+        "x-idempotency": {
+          "header": "Idempotency-Key",
+          "required": false,
+          "max_length": 128,
+          "semantics": "api_contract.idempotent；同键同请求体重放首次响应。"
+        },
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "description": "MaintenanceTicket ID。",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "幂等键（可选，1-128 字符）。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "description": "Django CSRF 令牌（CSRF_USE_SESSIONS=True）；所有 Session/公开写操作必须携带。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "description": "恢复原因（必填，1~240 字符）。"
                   }
                 },
                 "additionalProperties": true,

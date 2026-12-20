@@ -842,7 +842,16 @@
     try {
       const payload = await postJson(
           "/api/v1/maintenance/tickets/" + ticket.id + "/" + action, body || {});
-      const data = payload.data;
+      let data = payload.data;
+      /* restore-room 与其他工单动作的响应形状不同：它回 {room, changed, ticket}，
+         因为恢复对象是房间而非工单。这里归一化成工单视角，复用同一渲染路径；
+         同时把房间信息挂在 data.room 上供 successText 使用。 */
+      if (action === "restore-room" && data && data.ticket) {
+        data = Object.assign({}, data.ticket, {
+          changed: data.changed,
+          room: data.room,
+        });
+      }
       TICKET_MESSAGES.set(data.id, {
         cls: "hk-ok",
         text: data.changed === false ? "工单已是目标状态（幂等空操作）。" : successText(data)});
@@ -908,8 +917,33 @@
       /* MC11-HK-07（NS-E-01 负责人裁定 2026-11-22）：取消工单只终止工单流程，
          不解除房间维修停用、不恢复可售库存；停用必须另行走「维修恢复」。 */
       if (ticket.status === "CANCELLED") {
-        actions.appendChild(el("span", "hk-room-type",
-            "工单已取消；房间停用未解除，需另行执行维修恢复"));
+        /* DOC-100 R-14 / B-07（2026-12-20）：裁定要求补「显式恢复房态入口」。
+           此前只有这行提示文字、没有可点的动作，房间一旦取消工单就长期停在
+           停用状态无路可回。现改为需二次确认 + 原因必填的显式恢复按钮，
+           每次恢复由服务端落 maintenance.room_status_restored 审计。 */
+        const restoreBtn = el("button", "pms-row-btn hk-release", "恢复房态");
+        restoreBtn.type = "button";
+        restoreBtn.addEventListener("click", function () {
+          if (!window.confirm(
+              "确认把房间 " + (ticket.room_number || ticket.room_id) +
+              " 恢复为可出租？恢复后该房间会重新进入可售库存。")) {
+            return;
+          }
+          /* 原因必填：服务端强制校验，空原因会返回 409。 */
+          const reason = window.prompt("请填写恢复房态的原因（必填）：", "");
+          if (reason === null) return;
+          if (!reason.trim()) {
+            showRowMsg(msgBox, "hk-err", "恢复房态必须填写原因。");
+            return;
+          }
+          runTicketAction(tr, ticket, msgBox, "restore-room", {"reason": reason.trim()},
+              function (data) {
+                const room = (data && data.room) || {};
+                return "已恢复房态：" + (room.number || room.id || "房间") + " 现可出租";
+              }, restoreBtn);
+        });
+        actions.appendChild(restoreBtn);
+        actions.appendChild(el("span", "hk-room-type", "恢复后房间才可出租"));
       }
     }
     if (!actions.children.length) {

@@ -611,6 +611,11 @@ urlpatterns = [
         housekeeping_workflow_center.ticket_cancel,
         name="maintenance_ticket_cancel",
     ),
+    path(
+        "maintenance/tickets/<int:ticket_id>/restore-room",
+        housekeeping_workflow_center.ticket_restore_room,
+        name="maintenance_ticket_restore_room",
+    ),
     # --- 报表分析中心 (基线 2.0 §4.5；只读聚合。收入/ADR=finance_access，
     #     入住率/客源/清洁=view_accommodation；期间上限 92 天) ---
     path("reports/occupancy", report_center.occupancy_report, name="report_occupancy"),
