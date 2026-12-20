@@ -16,8 +16,12 @@ PII 防泄露口径：
 留存（§4.4 权限与留存）：
   * AuditEvent 模型层只追加（save/delete 防护），生产库由
     apps/core/sql/audit_immutability.sql 触发器兜底（P0-06）；
-  * 保留期限为待法务/业务负责人确认项——响应 meta 统一携带
-    RETENTION_NOTE 常量说明，不虚构年限；归档/备份策略见该 SQL 附注。
+  * 保留期限已确认为 **10 年**（负责人 2026-11-17 裁定认可，DOC-100
+    B-03 / R-03 于 2026-12-20 统一口径）——响应 meta 统一携带
+    RETENTION_NOTE 常量说明；归档/备份策略见该 SQL 附注。
+  * 口径唯一性：年限常量与说明文案均由本模块导出（AUDIT_RETENTION_YEARS /
+    RETENTION_NOTE），audit_governance 只做再导出，禁止在别处另写字面量；
+    一致性由 apps/api/test_audit_retention_consistency.py 锁定。
 """
 
 from datetime import timedelta
@@ -37,11 +41,17 @@ from .report_center import _parse_day, _property_tz_bounds  # 时间口径唯一
 # 常量
 # ---------------------------------------------------------------------------
 
-# §4.4：保留期限待业务/法务确认，不虚构年限；随每个响应 meta 下发。
+# 审计留存年限（唯一权威常量，供 audit_governance 与审计响应 meta 共用）。
+# 负责人 2026-11-17 裁定认可：审计事件最低留存 10 年，与财务凭证/账务事实
+# 留存口径一致；到期销毁须走独立审批与只读备份（DOC-100 R-02 §1.3）。
+AUDIT_RETENTION_YEARS = 10
+
+# §4.4：保留期限已确认为 10 年口径；随每个响应 meta 下发。
 RETENTION_NOTE = (
-    "审计事件为只追加存储：模型层禁改禁删，生产库另有数据库触发器兜底"
-    "（apps/core/sql/audit_immutability.sql）；保留期限为待法务/业务负责人"
-    "确认项，当前不设定固定年限，归档与备份恢复策略见该 SQL 文件附注。"
+    f"审计事件为只追加存储：模型层禁改禁删，生产库另有数据库触发器兜底"
+    f"（apps/core/sql/audit_immutability.sql）；最低留存 {AUDIT_RETENTION_YEARS} 年"
+    f"（与财务凭证/账务事实口径一致），到期销毁须走独立审批与只读备份；"
+    f"归档与备份恢复策略见该 SQL 文件附注。"
 )
 
 # SPECIAL_PERMISSIONS（apps/identity/registry.py，14 个高危/敏感专项权限点）

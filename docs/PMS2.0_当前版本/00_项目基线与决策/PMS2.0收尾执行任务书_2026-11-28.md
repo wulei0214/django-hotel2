@@ -785,6 +785,8 @@
 | 2026-11-28 | A-03 MySQL 并发仲裁 | AI 开发会话（ZCode 主控） | `DONE` | `evidence/g14-final-20261128-d68833e/mysql-concurrency-d68833e.log` | Ran 55 OK（24.398s） |
 | 2026-11-28 | A-06 浏览器真实页面 | AI 开发会话（ZCode 主控） | `DONE` | `evidence/center-urlstate-2026-11-28-13-53/` | 28/28 |
 | 2026-11-28 | C-01 G14 最终 PASS | AI 开发会话（ZCode 主控）+ 负责人授权代录 | `DONE` | 96 号 §6.5/§6.6；总览 §5 | 六项同树（`d68833e`）全绿；保留项第 1 条闭合，其余三项转上线前条件 |
+| 2026-12-20 | B-08 R5 改密冷却回归断言 | AI 开发会话（DSH 主控，代码实况核实） | `DONE` | `hotelapp/test_password_reauth.py` | **代码早已具备、此前未在本表登记**：已含跨会话不清零（`test_new_session_does_not_reset_failure_count`）、并发不丢计数（`test_concurrent_failures_do_not_lose_counter`）、300s 从末次失败起算（`test_cooldown_is_300s_from_last_failure_not_window_boundary`）、窗口边界穿越（`test_cooldown_holds_across_limit_window_boundary`）等 32 例。本轮仅补登记，无代码改动 |
+| 2026-12-20 | B-03 审计留存口径统一 10 年 | AI 开发会话（DSH 主控） | `DONE` | `apps/api/audit_center.py`；`apps/api/audit_governance.py`；`apps/api/test_audit_retention_consistency.py` | 消除口径分叉：`RETENTION_NOTE` 原写「待确认、不设固定年限」与 `AUDIT_RETENTION_YEARS=10` 冲突。年限常量与文案真源收敛到 `audit_center`，`audit_governance` 改为再导出；新增 7 例一致性测试锁定（常量唯一/再导出同一对象/文案含年限/失效表述不复现/两处端点下发一致）。原 `test_retention_note_states_pending_decision_without_fabricated_years` 按新口径改写，不删用例。SQLite 侧 52 例全绿 |
 
 > 后续每执行一张卡，在本表追加一行；不删除历史行。结果只用 §0.3 的 8 词。
 

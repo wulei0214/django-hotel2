@@ -344,7 +344,7 @@ class AuditCenterDetailTests(AuditCenterTestBase):
         self.assertTrue(data["is_sensitive"])
         self.assertEqual(data["property"]["code"], self.property.code)
         self.assertEqual(data["actor"], self.dm.username)
-        self.assertEqual(data["actor_label"], "%s（%s）" % (self.dm.username, self.dm.username))
+        self.assertEqual(data["actor_label"], f"{self.dm.username}（{self.dm.username}）")
         self.assertIn("retention_note", body["meta"])
 
     def test_detail_null_payloads_returned_as_null(self):
@@ -534,13 +534,21 @@ class AuditCenterRetentionNoteTests(AuditCenterTestBase):
             meta = self.client.get(url).json()["meta"]
             self.assertEqual(meta.get("retention_note"), audit_center.RETENTION_NOTE, url)
 
-    def test_retention_note_states_pending_decision_without_fabricated_years(self):
+    def test_retention_note_states_confirmed_ten_year_basis(self):
+        """留存口径已由负责人裁定为 10 年（DOC-100 B-03 / R-03）。
+
+        原断言锁定的是「待确认、不设年限」，该口径已被 R-03 取代，故改写为
+        锁定新口径：文案须表达只追加 + 已确认年限 + 到期销毁约束。
+        「不得虚构年限」的有效语义由常量数值与文案的一致性来保证。
+        """
         note = audit_center.RETENTION_NOTE
         self.assertIn("只追加", note)
-        self.assertIn("确认", note)
-        # 不虚构具体年限（如"保留 3 年"）
-        self.assertIsNone(re.search(r"保留\s*\d+\s*年", note))
+        self.assertIn("独立审批", note)
+        self.assertIn(f"最低留存 {audit_center.AUDIT_RETENTION_YEARS} 年", note)
         self.assertIn("audit_immutability.sql", note)
+        # 文案中的年限必须与唯一常量一致，不得出现第二个年限数字。
+        years_in_note = re.findall(r"(\d+)\s*年", note)
+        self.assertEqual(years_in_note, [str(audit_center.AUDIT_RETENTION_YEARS)])
 
 
 class AuditCenterPageTests(AuditCenterTestBase):

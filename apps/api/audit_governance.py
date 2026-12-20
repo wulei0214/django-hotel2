@@ -2,7 +2,15 @@
 
 导出与页面检索共用 audit_center._filtered_events，不复制筛选口径；
 列白名单不含 before/after；每次导出写审计。留存期限采用已确认口径
-（见 RETENTION 常量与 §8 裁定记录），不再返回 null。
+（10 年，见 audit_center.AUDIT_RETENTION_YEARS / RETENTION_NOTE 与 §8
+裁定记录），不再返回 null。
+
+口径唯一性（DOC-100 B-03 / R-03，2026-12-20）：
+  * 年限常量与说明文案的唯一真源是 ``audit_center.AUDIT_RETENTION_YEARS``
+    与 ``audit_center.RETENTION_NOTE``；
+  * 本模块只再导出（re-export）它们，**不得**另写字面量年限，
+    避免两处口径再次分叉；
+  * 一致性由 ``apps/api/test_audit_retention_consistency.py`` 锁定。
 """
 
 import csv
@@ -20,6 +28,7 @@ from apps.core.models import AuditEvent, ExportCredential
 from apps.identity.authorization import AuthorizationService
 
 from .audit_center import (
+    AUDIT_RETENTION_YEARS,
     RETENTION_NOTE,
     _action_label,
     _actor_label,
@@ -41,8 +50,8 @@ EXPORT_COLUMNS = (
     "reason",
     "is_sensitive",
 )
-# 审计留存年限（MC-008，负责人 2026-11-17 裁定认可）：与财务凭证最低留存口径一致。
-AUDIT_RETENTION_YEARS = 10
+# 审计留存年限：唯一真源为 audit_center.AUDIT_RETENTION_YEARS（上面 import），
+# 本模块不再定义字面量。MC-008 / 负责人 2026-11-17 裁定认可；DOC-100 B-03 统一口径。
 AUDIT_RETENTION_DECISION = (
     "经负责人 2026-11-17 裁定认可：审计事件最低留存 10 年，"
     "与财务凭证/账务事实留存口径一致；到期销毁须走独立审批与只读备份。"
