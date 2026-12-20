@@ -28,7 +28,7 @@ from apps.billing.models import ApprovalRecord, Folio, Refund
 from apps.core.models import AuditEvent
 from apps.reservations.models import Reservation
 
-from .models import Guest, LegalHold, RetentionExecution
+from .models import Guest, GuestDocument, LegalHold, RetentionExecution
 
 # 清理审批动作码（ApprovalRecord.action_code）
 ACTION_LEGAL_HOLD = "privacy.legal_hold"
@@ -37,6 +37,11 @@ ACTION_RETENTION_EXECUTE = "privacy.retention_execute"
 
 # 匿名化后主档标记（不可逆；原密文抹除，不可还原）
 ANONYMIZED_MARKER = "已匿名化（保留期满清理）"
+
+# G-2 证件清理后的哈希占位前缀。不能用空串：GuestDocument 有
+# UniqueConstraint(guest, doc_type, doc_no_hash)，同客人两张同类型证件
+# 都置空会撞唯一键。占位值按行唯一且不可被原证件号反查命中。
+PURGED_DOC_HASH_PREFIX = "PURGED:"
 
 # 未结束预订状态：存在任一即跳过清理
 OPEN_RESERVATION_STATUSES = (
@@ -305,14 +310,67 @@ def plan_retention_cleanup(
     return exec_record, []
 
 
+def _guest_is_under_hold(guest):
+    """该住客是否处于 ACTIVE 法律冻结下（G-3 冻结检查的唯一判定点）。"""
+    return LegalHold.objects.filter(
+        property_id=guest.property_id,
+        target_type="GUEST",
+        target_id=str(guest.pk),
+        hold_status=LegalHold.HoldStatus.ACTIVE,
+    ).exists()
+
+
+def _purge_guest_documents(guest):
+    """G-2：清理该住客的证件 PII（抹密文与哈希，保留行以维持外键完整性）。
+
+    为什么保留行而不是删行：``GuestDocument`` 被预订/审计链路引用，
+    物理删除会破坏外键与历史可查性；而证件号密文与查重哈希本身就是
+    PII 载体，抹掉它们即达成「不可逆去标识」，同时保留行结构。
+
+    为什么哈希不用空串：``GuestDocument`` 有
+    ``UniqueConstraint(guest, doc_type, doc_no_hash)``。同一客人若持有两张
+    同类型证件，两者都置空串会直接撞唯一键，清理中途失败。因此改用按行
+    唯一的占位值 ``PURGED_DOC_HASH_PREFIX + pk``——既可证明「已被清理」，
+    又不会与原哈希混淆，更不能被原证件号反查命中。
+
+    返回被清理的行数。
+    """
+    documents = GuestDocument.objects.filter(guest=guest)
+    purged = 0
+    for document in documents:
+        changed = False
+        if document.doc_no_ciphertext:
+            document.doc_no_ciphertext = ""
+            changed = True
+        if document.doc_no_hash and not document.doc_no_hash.startswith(PURGED_DOC_HASH_PREFIX):
+            document.doc_no_hash = f"{PURGED_DOC_HASH_PREFIX}{document.pk}"
+            changed = True
+        if changed:
+            document.save(update_fields=["doc_no_ciphertext", "doc_no_hash"])
+            purged += 1
+    return purged
+
+
 def anonymize_guest(guest):
     """不可逆匿名化单个 Guest 主档：抹除全部 PII 密文/哈希，姓名置标记。
 
     保留行本身（Reservation/Folio/GuestDocument 等外键完整性）；账务与
     审计记录完全不动。幂等：已匿名化（full_name=标记）直接返回。
+
+    G-3（DOC-100 R-04，2026-12-20）：**冻结检查下沉到本函数**。此前只有
+    批量清理路径（``plan_retention_cleanup``）会跳过冻结对象；任何人直接
+    调用本函数即可绕过 LegalHold 抹掉被冻结数据。现在本函数自身拒绝。
+
+    G-2：同时清理该住客的证件 PII（见 ``_purge_guest_documents``）。
+    此前 ``GUEST_DOCUMENT`` 清理只有枚举、没有执行器，证件密文会残留。
     """
     if guest.full_name == ANONYMIZED_MARKER:
         return False
+    # G-3：冻结对象一律拒绝（不依赖调用方是否先过滤）。
+    if _guest_is_under_hold(guest):
+        raise ValueError(
+            "该住客处于法律冻结（LegalHold ACTIVE）状态，禁止匿名化；" "请先按流程解除冻结。"
+        )
     guest.full_name = ANONYMIZED_MARKER
     guest.phone_ciphertext = None
     guest.phone_hash = None
@@ -335,12 +393,14 @@ def anonymize_guest(guest):
             "updated_at",
         ]
     )
+    # G-2：证件 PII 随主档一并清理（此前无执行器）。
+    purged_documents = _purge_guest_documents(guest)
     AuditEvent.record(
         action="privacy.guest_anonymized",
         entity_type="Guest",
         entity_id=str(guest.pk),
         property_obj=guest.property,
-        after={"marker": ANONYMIZED_MARKER},
+        after={"marker": ANONYMIZED_MARKER, "purged_documents": purged_documents},
         request=None,
     )
     return True

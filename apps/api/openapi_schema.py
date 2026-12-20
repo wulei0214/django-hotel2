@@ -4289,6 +4289,45 @@ op(
 )
 
 op(
+    "/approvals/export",
+    "get",
+    "审批",
+    "导出审批历史（ARCH-11 项三，5 维检索）",
+    status="verified",
+    permission="有效员工 + billing.approval_export + 目标物业有效任职",
+    query=[
+        Q("reason", "用途说明（必填，8~240 字符）。"),
+        Q("action_code", "审批动作码筛选。"),
+        Q("status", "审批状态筛选。"),
+        Q("entity_type", "目标实体类型筛选。"),
+        Q("entity_id", "目标实体 ID 筛选。"),
+        Q("date_from", "申请日期起（YYYY-MM-DD）。"),
+        Q("date_to", "申请日期止（YYYY-MM-DD）。"),
+    ],
+    ok=(("200", "审批历史 CSV（X-Export-Credential 携带 15 分钟下载凭证）"),),
+    data=s_obj(desc="CSV 附件内容。"),
+    errors=E_STAFF_CONFLICT,
+    notes="R-10 裁定：10000 行上限，**超限拒绝而非截断**；列白名单固定，"
+    "**禁止 payload_snapshot**；每次导出写 approval.export 审计；"
+    "凭证 kind=APPROVAL、TTL 15 分钟。权限独立于 finance_access 与 audit_view。",
+)
+
+op(
+    "/approvals/export/{token}",
+    "get",
+    "审批",
+    "按导出凭证重下审批历史",
+    status="verified",
+    permission="有效员工 + billing.approval_export + 目标物业有效任职",
+    path_params=[("token", "导出凭证 token（X-Export-Credential）。")],
+    ok=(("200", "同一口径的审批历史 CSV"),),
+    data=s_obj(desc="CSV 附件内容。"),
+    errors=E_STAFF_CONFLICT,
+    notes="凭证过期返回 409；凭证不存在/越权返回 404；"
+    "每次下载写 approval.export_download 审计；口径取自凭证登记值，防越范围重取。",
+)
+
+op(
     "/approvals/{record_id}/approve",
     "post",
     "审批",

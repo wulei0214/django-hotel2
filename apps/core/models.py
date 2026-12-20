@@ -910,6 +910,9 @@ class ExportCredential(models.Model):
     class Kind(models.TextChoices):
         AUDIT = "AUDIT", "审计摘要导出"
         REPORT = "REPORT", "报表聚合导出"
+        # ARCH-11 项三（DOC-100 R-10，2026-12-20）：审批历史导出。
+        # 与审计/报表分开登记，便于按用途追溯「谁导出了审批历史」。
+        APPROVAL = "APPROVAL", "审批历史导出"
 
     property: models.ForeignKey = models.ForeignKey(
         Property, on_delete=models.PROTECT, related_name="export_credentials", verbose_name="物业"

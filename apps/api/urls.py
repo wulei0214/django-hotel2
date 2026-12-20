@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import (
     approval,
+    approval_export,
     audit_center,
     audit_governance,
     billing_center,
@@ -337,6 +338,18 @@ urlpatterns = [
     # --- ApprovalRecord (V1.2 Q-05/Q-06/Q-14) ---
     path("approvals", approval.approval_list, name="approval_list"),
     path("approvals/request", approval.approval_request, name="approval_request"),
+    # ARCH-11 项三审批历史导出（DOC-100 R-10）。必须排在 <int:record_id>
+    # 之前：否则 "export" 会先被整数转换器尝试并 404。
+    path(
+        "approvals/export",
+        approval_export.approval_export,
+        name="approval_export",
+    ),
+    path(
+        "approvals/export/<str:token>",
+        approval_export.approval_export_download,
+        name="approval_export_download",
+    ),
     path("approvals/<int:record_id>/approve", approval.approval_approve, name="approval_approve"),
     path("approvals/<int:record_id>/reject", approval.approval_reject, name="approval_reject"),
     path(

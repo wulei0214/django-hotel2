@@ -76,6 +76,12 @@ LEGAL_HOLD_NEW_CODES = {
     "privacy.legal_hold_release",
 }
 
+# ARCH-11 项三（DOC-100 R-10，2026-12-20）例外：审批历史导出权限码为裁定后新增，
+# Phase 0 基线无出处。出处为 DOC-100 §1 R-10；实现见 apps/api/approval_export.py。
+APPROVAL_EXPORT_NEW_CODES = {
+    "billing.approval_export",
+}
+
 
 def _phase0_audit_text():
     """读取 Phase 0 审计文档全文（权限点清单 + 角色快照），供交叉核对。"""
@@ -169,6 +175,7 @@ class RegistryConsistencyTests(TestCase):
                 untraceable.append(item["codename"])
         untraceable = [code for code in untraceable if code not in ARCH04_NEW_STACK_CODES]
         untraceable = [code for code in untraceable if code not in LEGAL_HOLD_NEW_CODES]
+        untraceable = [code for code in untraceable if code not in APPROVAL_EXPORT_NEW_CODES]
         self.assertEqual(
             untraceable, [], "以下权限码在 Phase 0 审计文档中无出处：" + "；".join(untraceable)
         )
@@ -183,6 +190,12 @@ class RegistryConsistencyTests(TestCase):
         self.assertTrue(
             LEGAL_HOLD_NEW_CODES.issubset(guests_codes),
             "B-04 例外码必须属于 guests 模块登记面：" + "；".join(sorted(LEGAL_HOLD_NEW_CODES)),
+        )
+        finance_codes = set(iter_module_permission_codes(MODULE_REGISTRY_V2["finance"]))
+        self.assertTrue(
+            APPROVAL_EXPORT_NEW_CODES.issubset(finance_codes),
+            "ARCH-11 例外码必须属于 finance 模块登记面："
+            + "；".join(sorted(APPROVAL_EXPORT_NEW_CODES)),
         )
 
     def test_special_tuple_and_special_permissions_are_bidirectionally_consistent(self):

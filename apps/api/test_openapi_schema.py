@@ -425,7 +425,8 @@ class PMS2ContractStatusTests(TestCase):
         # /plans/{plan_id}/approve、/plans/{plan_id}/execute）
         # MC11 HK-07 显式恢复房态 +1（POST /maintenance/tickets/{id}/restore-room，DOC-100 B-07）
         # B-04 G-1 法律冻结 3 条端点 +3（申请 / 审批生效 / 解除，DOC-100 R-04）
-        self.assertEqual(business, 180, "业务 operation 应为 180 个（排除 openapi.json 自身）")
+        # ARCH-11 项三审批历史导出 +2（GET /approvals/export、/export/{token}，R-10）
+        self.assertEqual(business, 182, "业务 operation 应为 182 个（排除 openapi.json 自身）")
 
     def test_no_operation_is_marked_planned(self):
         """全部 60 条路由均已实现，不允许出现 planned 端点（虚构计划外接口）。"""

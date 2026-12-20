@@ -248,6 +248,8 @@ MODULE_REGISTRY_V2 = {
                 "billing.cashier_shift_manage",
                 "billing.cash_movement_manage",
                 "billing.payment_collect",
+                # ARCH-11 项三（DOC-100 R-10）：审批历史导出，独立授权不借 finance_access。
+                "billing.approval_export",
             ),
         },
         "extra_codes": (),
@@ -562,6 +564,18 @@ SPECIAL_PERMISSIONS = (
         "requires_reason": True,
         "requires_confirm": True,
         "note": "解除法律冻结（须经审批并填解除原因；申请人≠审批人）",
+    },
+    # ARCH-11 项三（DOC-100 R-10，2026-12-20）：审批历史导出。
+    # 与 billing.refund_* 等同属财务域高危读面；导出结果含审批链路元信息，
+    # 必须单独授权并留审计，不得借用 audit_view 或 finance_access 变相获得。
+    {
+        "key": "approval_export",
+        "codename": "billing.approval_export",
+        "module": "finance",
+        "risk": "high",
+        "requires_reason": True,
+        "requires_confirm": True,
+        "note": "审批历史导出（5 维检索、10000 行上限、列白名单、禁 payload 快照）",
     },
     {
         "key": "refund_request",
