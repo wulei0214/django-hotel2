@@ -16,6 +16,9 @@ import json
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
+# 测试专用密码：运行时随机生成，源码不落凭据字面量（密钥扫描门禁要求）。
+from django.utils.crypto import get_random_string
+
 from apps.api.test_approval import ApprovalApiTestBase
 from apps.billing.approval_registry import ApprovalActionRegistry
 from apps.billing.models import ApprovalEvent, ApprovalRecord
@@ -23,6 +26,9 @@ from apps.billing.services_v2 import ApprovalService
 from apps.core.models import AuditEvent
 from apps.guests.models import Guest
 from apps.identity.models import StaffProfile
+
+_TEST_PW_STAFF = get_random_string(24)
+_TEST_PW_PROBE = get_random_string(24)
 
 
 class ApprovalEventAppendOnlyTests(TestCase):
@@ -50,7 +56,7 @@ class ApprovalEventAppendOnlyTests(TestCase):
         from apps.core.models import Property
         from apps.identity.models import PropertyStaffMembership
 
-        user = User.objects.create_user(username=username, password=f"{username}-pass123")
+        user = User.objects.create_user(username=username, password=_TEST_PW_STAFF)
         profile = StaffProfile.objects.create(
             user=user,
             full_name=username,
@@ -227,7 +233,7 @@ class LegalHoldRegistryTests(TestCase):
 
         from apps.identity.models import PropertyStaffMembership
 
-        user = User.objects.create_user(username="lh_direct_probe", password="probe-pass-123")
+        user = User.objects.create_user(username="lh_direct_probe", password=_TEST_PW_PROBE)
         profile = StaffProfile.objects.create(
             user=user,
             full_name="lh_direct_probe",

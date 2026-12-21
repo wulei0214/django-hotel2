@@ -15,14 +15,19 @@
 from django.contrib.auth.models import User
 from django.test import TestCase
 
+# 测试专用密码：运行时随机生成，源码不落凭据字面量（密钥扫描门禁要求）。
+from django.utils.crypto import get_random_string
+
 from apps.core.models import Property
 from apps.guests.models import Guest, GuestDocument, LegalHold
 from apps.guests.retention import PURGED_DOC_HASH_PREFIX, anonymize_guest
 
+_TEST_PW_USER = get_random_string(24)
+
 
 class GuestFactoryMixin:
     def _user(self, username="retention_operator"):
-        return User.objects.create_user(username=username, password="retention-pass-123")
+        return User.objects.create_user(username=username, password=_TEST_PW_USER)
 
     def _guest(self, name="清理回归客", phone="13800008888"):
         return Guest.objects.create(
