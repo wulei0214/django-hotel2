@@ -103,12 +103,31 @@ def _filtered_records(property_obj, request):
         qs = qs.filter(entity_type=filters["entity_type"])
     if filters["entity_id"]:
         qs = qs.filter(entity_id=str(filters["entity_id"]))
-    if filters["date_from"]:
-        start = _parse_day(filters["date_from"], "date_from")
-        qs = qs.filter(created_at__date__gte=start)
-    if filters["date_to"]:
-        end = _parse_day(filters["date_to"], "date_to")
-        qs = qs.filter(created_at__date__lte=end)
+    # 日期边界按**物业时区**换算成 aware datetime 再比较，不用 created_at__date。
+    # 原因（与 report_center._property_tz_bounds 注释一致）：
+    #   1) __date 查找依赖 MySQL 的 CONVERT_TZ + 时区表；时区表未加载时
+    #      CONVERT_TZ 返回 NULL，比较结果恒假 → 过滤静默返回空（本测试在
+    #      MySQL 下实锤过）；生产库未加载时区表并不罕见。
+    #   2) 即便时区表在，__date 也按 UTC 切日，上海凌晨写入的数据会落到
+    #      "昨天"，导致"今天"过滤漏数据。
+    # 复用项目权威的 _property_tz_bounds，不另写一套时间换算。
+    if filters["date_from"] or filters["date_to"]:
+        from apps.api.report_center import _property_tz_bounds
+
+        requested_from = (
+            _parse_day(filters["date_from"], "date_from")
+            if filters["date_from"]
+            else _parse_day(filters["date_to"], "date_to")
+        )
+        requested_to = (
+            _parse_day(filters["date_to"], "date_to")
+            if filters["date_to"]
+            else _parse_day(filters["date_from"], "date_from")
+        )
+        if requested_from > requested_to:
+            raise ApiError("VALIDATION_ERROR", "date_from 不得晚于 date_to。")
+        tz_start, tz_end = _property_tz_bounds(property_obj, requested_from, requested_to)
+        qs = qs.filter(created_at__gte=tz_start, created_at__lte=tz_end)
 
     total = qs.count()
     if total > MAX_EXPORT_ROWS:
