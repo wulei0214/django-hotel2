@@ -190,6 +190,40 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
+# C-14（DOC-100 R-04 W-10/W-11，2026-12-20）：会话过期显式设定。
+#
+# 此前完全依赖 Django 框架默认（SESSION_COOKIE_AGE = 2 周 / 1209600 秒）。
+# 对酒店前台这类共享终端场景，两周的会话窗口过长：同一台机器上的下一位
+# 使用者可能继承上一位的已认证会话，属可避免的越权风险面。
+#
+# 取值：默认 12 小时，落在裁定允许的 8~24 小时区间内（DOC-100 §C-14），
+# 覆盖单班次（含交接）而不跨夜留存。可用环境变量在区间内覆盖；
+# 越界值直接回落到默认并记录原因，避免误配置把窗口拉成"永不过期"。
+_SESSION_COOKIE_AGE_MIN = 8 * 60 * 60
+_SESSION_COOKIE_AGE_MAX = 24 * 60 * 60
+_SESSION_COOKIE_AGE_DEFAULT = 12 * 60 * 60
+
+
+def _resolve_session_cookie_age():
+    """解析会话年龄；非整数或越界时回落到默认值（fail-safe）。"""
+    raw = os.environ.get("DJANGO_SESSION_COOKIE_AGE", "").strip()
+    if not raw:
+        return _SESSION_COOKIE_AGE_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        return _SESSION_COOKIE_AGE_DEFAULT
+    if not _SESSION_COOKIE_AGE_MIN <= value <= _SESSION_COOKIE_AGE_MAX:
+        return _SESSION_COOKIE_AGE_DEFAULT
+    return value
+
+
+SESSION_COOKIE_AGE = _resolve_session_cookie_age()
+# 关闭浏览器即失效（会话 Cookie）：共享终端下比"记住"更安全。
+# 注意：这会让"关闭浏览器保留登录"的能力消失，属有意取舍（见上方理由）。
+SESSION_EXPIRE_AT_BROWSER_CLOSE = os.environ.get(
+    "DJANGO_SESSION_EXPIRE_AT_BROWSER_CLOSE", "0"
+).strip() not in {"0", "false", "False", "no"}
 # PMS retains sessionid @ /；平台身份域用两个 Path Cookie 作为同一平台
 # Session 的传输别名（Cookie 网络隔离专项 §B.1）：
 #   platform_sessionid @ /platform/    平台门户

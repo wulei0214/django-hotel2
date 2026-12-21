@@ -3072,6 +3072,102 @@ class LegacyArchiveRun(models.Model):
         raise ValidationError("归档元数据只读：批次摘要不可删除。")
 
 
+class LegacyArchiveRetentionPolicy(models.Model):
+    """归档批次保留策略（ARCH-04 C14 方案 B+C / DOC-100 R-07，2026-12-20）。
+
+    裁定要点（**不得放宽**）：
+      * 只「落定保留期限与到期条件」，**不删表、不解 FK、不 RENAME**；
+      * 与 ``LegacyArchiveRun`` 分开建表：批次元数据是只读事实（登记后
+        不可改），而保留策略需能随法务口径调整。把期限塞进只读表会把
+        「改期限」变成「改不可变事实」，既违宪也做不成。
+      * 本模型**不提供任何删除/归档执行入口**：到期只表达「可进入销毁
+        评审」，真实销毁须 L4 书面审批（R-12 / M5-4-P3 未获批）。
+
+    到期语义刻意做成三态枚举而非布尔，避免「是否过期」被误读成
+    「是否已删除」。
+    """
+
+    class Status(models.TextChoices):
+        RETAIN = "RETAIN", "保留中"
+        ELIGIBLE_FOR_REVIEW = "ELIGIBLE_FOR_REVIEW", "到期可进入销毁评审"
+        LEGAL_HOLD = "LEGAL_HOLD", "法律冻结保留"
+
+    class Basis(models.TextChoices):
+        LAW = "LAW", "法律法规要求"
+        CONTRACT = "CONTRACT", "合同义务"
+        LEGITIMATE_INTEREST = "LEGITIMATE_INTEREST", "正当业务目的"
+        FINANCIAL_FACT = "FINANCIAL_FACT", "财务事实最低留存"
+
+    property: models.ForeignKey = models.ForeignKey(
+        "core.Property",
+        on_delete=models.PROTECT,
+        related_name="legacy_archive_retention_policies",
+        verbose_name="物业",
+    )
+    source_table: models.CharField = models.CharField(
+        max_length=64,
+        verbose_name="源表",
+        help_text="与 LegacyArchiveRun.source_table 同口径，如 folio / finance_record",
+    )
+    retention_days: models.PositiveIntegerField = models.PositiveIntegerField(
+        verbose_name="保留天数（自批次 computed_at 起算）"
+    )
+    retention_basis: models.CharField = models.CharField(
+        max_length=24, choices=Basis.choices, verbose_name="保留依据"
+    )
+    basis_note: models.CharField = models.CharField(
+        max_length=240, blank=True, verbose_name="依据说明（法条/条款号）"
+    )
+    expiry_condition: models.CharField = models.CharField(
+        max_length=240,
+        blank=True,
+        verbose_name="到期条件说明",
+        help_text="到期后须经单独审批才可销毁；本字段只描述口径，不触发任何动作",
+    )
+    enabled: models.BooleanField = models.BooleanField(default=True, verbose_name="启用")
+    enabled_policy_key: models.CharField = models.CharField(
+        max_length=128,
+        null=True,
+        blank=True,
+        unique=True,
+        editable=False,
+        verbose_name="启用策略唯一键",
+        help_text="property:source_table；仅 enabled=True 时有值，保证每物业每源表仅一条启用策略",
+    )
+    created_at: models.DateTimeField = models.DateTimeField(
+        auto_now_add=True, verbose_name="创建时间"
+    )
+    updated_at: models.DateTimeField = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        verbose_name = "归档批次保留策略"
+        verbose_name_plural = "归档批次保留策略"
+        ordering = ("property_id", "source_table")
+
+    def save(self, *args, **kwargs):
+        # 与 guests.RetentionPolicy 同一范式：MySQL 8 不支持条件唯一约束，
+        # 故用「可空唯一键 + save() 维护」保证每物业每源表仅一条启用策略。
+        self.enabled_policy_key = (
+            f"{self.property_id}:{self.source_table}" if self.enabled else None
+        )
+        super().save(*args, **kwargs)
+
+    def retention_status(self, computed_at=None):
+        """按批次落库时间与保留天数推算到期状态（纯计算，不落库、不触发动作）。"""
+        from datetime import timedelta
+
+        if computed_at is None:
+            return self.Status.RETAIN
+        expires_at = computed_at + timedelta(days=self.retention_days)
+        if timezone.now() < expires_at:
+            return self.Status.RETAIN
+        return self.Status.ELIGIBLE_FOR_REVIEW
+
+    def __str__(self):
+        state = "启用" if self.enabled else "停用"
+        return f"{self.source_table} 保留 {self.retention_days} 天（{state}）"
+
+
 class ImmutableMapQuerySet(models.QuerySet):
     """订单-预订关系映射的批量路径守卫（迁移方案 §1.5.2 R5-04-B 模型层）。
 
